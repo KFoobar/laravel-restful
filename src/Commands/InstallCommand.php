@@ -4,121 +4,171 @@ namespace KFoobar\Restful\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Filesystem\Filesystem;
+use RuntimeException;
 use Symfony\Component\Process\Process;
 
 class InstallCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'restful:install {--P|purge : Remove all frontend assets}';
+    protected $signature = 'restful:install {--P|purge : Remove empty frontend directories}';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
     protected $description = 'Installs Laravel Restful';
 
-    /**
-     * Execute the console command.
-     *
-     * @return int
-     */
+    /** @return int */
     public function handle()
     {
-        $this->components->info('Installing Laravel Restful...');
+        $files = $this->laravel->make(Filesystem::class);
+        $this->checkTargets($files);
+        $status = $this->installDependencies($files);
 
-        $this->directories();
-        $this->stubs();
+        if ($status !== self::SUCCESS) {
+            $this->error('Composer failed. Package files have not been installed.');
 
-        if ($this->option('purge')) {
-            $this->purge();
+            return $status;
         }
 
-        $this->composer([
-            "kfoobar/laravel-uuid:^1.0",
-        ]);
+        $this->installStubs($files);
 
-        $this->components->info('Laravel Restful installed successfully!');
+        if ($this->option('purge') && !is_link(resource_path())) {
+            foreach (['css', 'js', 'sass'] as $name) {
+                $path = resource_path($name);
+                if (is_dir($path) && !is_link($path) && scandir($path) === ['.', '..']) {
+                    rmdir($path);
+                }
+            }
+        }
+
+        $this->info('Laravel Restful installed successfully.');
+
+        return self::SUCCESS;
     }
 
-    /**
-     * Installs directories.
-     */
-    private function directories(): void
+    private function installDependencies(Filesystem $files): int
     {
-        $this->components->info('Installing directories...');
+        $manifest = json_decode($files->get(base_path('composer.json')), true, 512, JSON_THROW_ON_ERROR);
+        $packages = array_diff_key([
+            'kfoobar/laravel-uuid' => '^1.0',
+            'laravel/sanctum' => '^2.15|^3.0',
+        ], $manifest['require'] ?? [], $manifest['require-dev'] ?? []);
 
-        (new Filesystem)->ensureDirectoryExists(app_path('Models/Request'));
-        (new Filesystem)->ensureDirectoryExists(app_path('Models/Sanctum'));
+        if (!$packages) {
+            return self::SUCCESS;
+        }
+
+        $command = is_file(base_path('composer.phar')) ? [PHP_BINARY, base_path('composer.phar')] : ['composer'];
+        array_push($command, 'require', '--no-interaction');
+        foreach ($packages as $name => $version) {
+            $command[] = $name.':'.$version;
+        }
+
+        $process = new Process($command, base_path(), ['COMPOSER_MEMORY_LIMIT' => '-1']);
+        $status = $process->setTimeout(null)->run(function (string $type, string $output): void {
+            $this->output->write($output);
+        });
+
+        return $status < 0 ? self::FAILURE : $status;
     }
 
-    /**
-     * Installs stubs.
-     */
-    private function stubs(): void
+    private function installStubs(Filesystem $files): void
     {
-        $this->components->info('Installing stubs...');
+        foreach ($this->targets($files) as [$source, $relative, $root, $path]) {
+            $target = $root.'/'.$path;
 
-        copy(__DIR__.'/../../stubs/app/Models/Request/RequestLog.php', app_path('Models/Request/RequestLog.php'));
-        copy(__DIR__.'/../../stubs/app/Models/Sanctum/PersonalAccessToken.php', app_path('Models/Sanctum/PersonalAccessToken.php'));
-        copy(__DIR__.'/../../stubs/app/Models/User.php', app_path('Models/User.php'));
+            if ($this->linkedDirectory($root, $path)) {
+                $this->warn('Skipped '.$relative.' because its directory is a symbolic link.');
+                continue;
+            }
 
-        copy(__DIR__.'/../../stubs/app/Providers/AppServiceProvider.php', app_path('Providers/AppServiceProvider.php'));
+            if ($this->copyMissing($files, $source, $target)) {
+                continue;
+            }
 
-        copy(__DIR__.'/../../stubs/public/robots.txt', base_path('public/robots.txt'));
-
-        copy(__DIR__.'/../../stubs/routes/api.php', base_path('routes/api.php'));
-        copy(__DIR__.'/../../stubs/routes/channels.php', base_path('routes/channels.php'));
-        copy(__DIR__.'/../../stubs/routes/console.php', base_path('routes/console.php'));
-        copy(__DIR__.'/../../stubs/routes/web.php', base_path('routes/web.php'));
+            if (is_link($target) || !is_file($target) || hash_file('sha256', $target) !== hash_file('sha256', $source)) {
+                $this->warn('Kept existing '.$relative.'. Review the package stub for settings to merge.');
+            }
+        }
     }
 
-    /**
-     * Purges frontend assets.
-     */
-    private function purge(): void
+    private function targets(Filesystem $files): iterable
     {
-        $this->components->info('Deleting frontend assets...');
+        foreach ($files->allFiles(__DIR__.'/../../stubs') as $stub) {
+            $relative = str_replace(DIRECTORY_SEPARATOR, '/', $stub->getRelativePathname());
+            [$directory, $path] = explode('/', $relative, 2);
+            $root = match ($directory) {
+                'app' => app_path(),
+                'public' => public_path(),
+                default => base_path($directory),
+            };
 
-        (new Filesystem)->cleanDirectory(base_path('resources'));
-
-        (new Filesystem)->delete(base_path('package.json'));
-        (new Filesystem)->delete(base_path('vite.config.js'));
+            yield [$stub->getPathname(), $relative, $root, $path];
+        }
     }
 
-    /**
-     * Install Composer packages.
-     *
-     * @param array $packages
-     */
-    private function composer(array $packages): void
+    private function checkTargets(Filesystem $files): void
     {
-        $this->components->info('Installing Composer packages...');
+        foreach ($this->targets($files) as [, $relative, $root, $path]) {
+            if ($this->linkedDirectory($root, $path) || file_exists($root.'/'.$path) || is_link($root.'/'.$path)) {
+                continue;
+            }
 
-        $command = array_merge(['composer', 'require'], $packages);
+            $parent = dirname($root.'/'.$path);
+            while (!file_exists($parent)) {
+                $parent = dirname($parent);
+            }
 
-        $this->runProcess(
-            array_merge(['composer', 'require'], $packages),
-            ['COMPOSER_MEMORY_LIMIT' => '-1']
-        );
+            if (!is_dir($parent) || !is_writable($parent)) {
+                throw new RuntimeException('Cannot install '.$relative.'. Its parent must be a writable directory.');
+            }
+        }
     }
 
-    /**
-     * Runs a process of given command.
-     *
-     * @param array $commands
-     * @param array $options
-     */
-    private function runProcess(array $commands, array $options = []): void
+    private function linkedDirectory(string $root, string $path): bool
     {
-        (new Process($commands, base_path(), $options))
-            ->setTimeout(null)
-            ->run(function ($type, $output) {
-                $this->output->write($output);
-            });
+        $root = rtrim($root, '/\\');
+        if (is_link($root)) {
+            return true;
+        }
+
+        foreach (array_slice(explode('/', $path), 0, -1) as $directory) {
+            $root .= '/'.$directory;
+            if (is_link($root)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function copyMissing(Filesystem $files, string $source, string $target): bool
+    {
+        if (file_exists($target) || is_link($target)) {
+            return false;
+        }
+
+        $contents = $files->get($source);
+        $files->ensureDirectoryExists(dirname($target));
+        $file = @fopen($target, 'xb');
+
+        if ($file === false) {
+            if (file_exists($target) || is_link($target)) {
+                return false;
+            }
+
+            throw new RuntimeException('Could not create '.$target.'.');
+        }
+
+        $complete = false;
+        try {
+            $complete = fwrite($file, $contents) === strlen($contents) && fflush($file);
+            if (!$complete) {
+                throw new RuntimeException('Could not write '.$target.'.');
+            }
+        } finally {
+            fclose($file);
+            if (!$complete) {
+                unlink($target);
+            }
+        }
+
+        return true;
     }
 }

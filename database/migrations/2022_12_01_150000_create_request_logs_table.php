@@ -15,7 +15,7 @@ return new class extends Migration
     {
         Schema::create('request_logs', function (Blueprint $table) {
             $table->id();
-            $table->uuid()->unique();
+            $table->uuid('uuid')->unique();
             $table->foreignId('user_id')->nullable()->index();
             $table->text('url')->nullable();
             $table->string('route')->nullable();

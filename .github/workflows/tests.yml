@@ -1,0 +1,45 @@
+name: Package tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { laravel: '8.83.29', php: '8.0' }
+          - { laravel: '9.52.24', php: '8.1' }
+          - { laravel: '10.50.5', php: '8.3' }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_sqlite
+          tools: composer:v2
+          coverage: none
+      - run: composer validate
+      - name: Allow exact archived test dependencies and retain audit reports
+        run: |
+          composer config --json policy.advisories.ignore '{
+            "laravel/framework": {
+              "constraint": "10.50.5 || 8.83.29 || 9.52.24",
+              "on-audit": false
+            },
+            "league/flysystem": {
+              "constraint": "1.1.10",
+              "on-audit": false
+            },
+            "nesbot/carbon": {
+              "constraint": "2.73.0",
+              "on-audit": false
+            }
+          }'
+      - run: composer update --no-plugins --prefer-dist --no-interaction --no-progress --with "laravel/framework:${{ matrix.laravel }}"
+      - run: vendor/bin/phpunit

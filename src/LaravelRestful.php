@@ -5,11 +5,14 @@ namespace KFoobar\Restful;
 use App\Models\Request\RequestLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use KFoobar\Restful\Http\LogPayload;
 use KFoobar\Restful\Responses\ServiceResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 class LaravelRestful
 {
+    private const LOG_ATTRIBUTE = 'kfoobar.restful.log';
+
     /**
      * Determines if logging is enabled.
      *
@@ -29,10 +32,14 @@ class LaravelRestful
      */
     public function startRequestLogging(Request $request): void
     {
-        $request->restful = (object) [
+        if ($this->isResquestLogged($request)) {
+            return;
+        }
+
+        $request->attributes->set(self::LOG_ATTRIBUTE, [
             'uuid' => (string) Str::uuid(),
             'start' => microtime(true),
-        ];
+        ]);
     }
 
     /**
@@ -46,16 +53,24 @@ class LaravelRestful
      */
     public function stopRequestLogging(Request $request, Response $response): void
     {
+        $log = $request->attributes->get(self::LOG_ATTRIBUTE);
+        if ($log === null) {
+            return;
+        }
+
+        $request->attributes->remove(self::LOG_ATTRIBUTE);
+        $route = $request->route();
+
         $this->storeRequestLogging([
-            'uuid'     => (string) $request->restful->uuid,
+            'uuid'     => (string) $log['uuid'],
             'user_id'  => auth()->check() ? auth()->id() : null,
-            'url'      => $request->fullUrl(),
-            'route'    => $request->route()->getName(),
+            'url'      => $route ? rtrim($request->root(), '/').'/'.ltrim($route->uri(), '/') : $request->root(),
+            'route'    => $route?->getName(),
             'method'   => $request->getMethod(),
             'ip'       => $request->getClientIp(),
-            'time'     => round(microtime(true) - $request->restful->start, 4),
-            'request'  => $request->all(),
-            'response' => $response->getContent(),
+            'time'     => round(microtime(true) - $log['start'], 4),
+            'request'  => $request->input(),
+            'response' => LogPayload::responseBody($response),
         ]);
     }
 
@@ -68,6 +83,19 @@ class LaravelRestful
      */
     public function storeRequestLogging(array $data): void
     {
+        $payload = new LogPayload(config('restful.log.redact', []));
+        if (isset($data['request'])) {
+            $data['request'] = is_array($data['request']) ? $payload->redact($data['request']) : null;
+        }
+        if (isset($data['response'])) {
+            $data['response'] = $payload->response($data['response']);
+        }
+        if (isset($data['url'])) {
+            $url = str_replace('?}', '}', $data['url']);
+            $url = Str::before(Str::before($url, '?'), '#');
+            $data['url'] = preg_replace('~^((?:https?:)?//)[^/]*@~i', '$1', $url);
+        }
+
         RequestLog::create($data);
     }
 
@@ -80,7 +108,7 @@ class LaravelRestful
      */
     public function isResquestLogged(Request $request): bool
     {
-        return !empty($request->restful) ? true : false;
+        return $request->attributes->has(self::LOG_ATTRIBUTE);
     }
 
     /**

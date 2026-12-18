@@ -30,6 +30,12 @@ class ExtendToken extends Command
      */
     public function handle()
     {
+        if (filter_var($this->argument('days'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+            $this->error('Days must be a positive integer.');
+
+            return Command::FAILURE;
+        }
+
         $this->extendToken(
             token: $this->findToken()
         );
@@ -68,13 +74,17 @@ class ExtendToken extends Command
      */
     protected function extendToken(PersonalAccessToken $token): void
     {
-        app(ExtendTokenAction::class)->execute(
+        $saved = app(ExtendTokenAction::class)->execute(
             token: $token,
             days: $this->argument('days'),
         );
 
-        $this->components->info(
-            'Access token [ID: '.$token->id.'] extended successfully.'
-        );
+        if (!$saved) {
+            throw new \RuntimeException('Could not extend the access token.');
+        }
+
+        $this->info(!$token->hasExpirationDate()
+            ? 'Access token [ID: '.$token->id.'] has no individual expiration date.'
+            : 'Access token [ID: '.$token->id.'] extended successfully.');
     }
 }
