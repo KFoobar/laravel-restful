@@ -75,6 +75,6 @@ class PersonalAccessToken extends SanctumPersonalAccessToken
             }
         }
 
-        return parent::save();
+        return parent::save($options);
     }
 }

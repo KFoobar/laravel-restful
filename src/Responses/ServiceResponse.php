@@ -30,7 +30,7 @@ class ServiceResponse
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public static function success(mixed $data, int $status = null, mixed $meta = []): JsonResponse
+    public static function success(mixed $data, ?int $status = null, mixed $meta = []): JsonResponse
     {
         $body = [
             'data' => $data ?? null,

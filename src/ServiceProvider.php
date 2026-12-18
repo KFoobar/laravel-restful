@@ -66,6 +66,7 @@ class ServiceProvider extends BaseServiceProvider
     {
         $this->commands([
             \KFoobar\Restful\Commands\InstallCommand::class,
+            \KFoobar\Restful\Commands\PruneLogsCommand::class,
             \KFoobar\Restful\Commands\Token\ExtendToken::class,
             \KFoobar\Restful\Commands\Token\GenerateToken::class,
             \KFoobar\Restful\Commands\Token\RevokeToken::class,

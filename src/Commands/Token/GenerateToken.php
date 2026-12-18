@@ -7,10 +7,13 @@ use Illuminate\Console\Command;
 use KFoobar\Restful\Actions\Token\CreateTokenAction;
 use KFoobar\Restful\Actions\Token\PurgeTokensAction;
 use KFoobar\Restful\Actions\User\FindUserByEmailAction;
+use KFoobar\Restful\Commands\WarnsAboutTokenExpiration;
 use Laravel\Sanctum\NewAccessToken;
 
 class GenerateToken extends Command
 {
+    use WarnsAboutTokenExpiration;
+
     /**
      * The name and signature of the console command.
      *
@@ -33,18 +36,23 @@ class GenerateToken extends Command
     public function handle()
     {
         if ($this->option('unique') && !$this->confirmAction()) {
-            $this->components->info('Aborting...');
+            $this->info('Aborting...');
 
             return Command::SUCCESS;
         }
 
         $user = $this->findUser();
 
-        if ($this->option('unique')) {
-            $this->purgeTokens(user: $user);
-        }
+        $this->warnAboutTokenExpiration($user, $this->option('days'));
+        $token = $user->getConnection()->transaction(function () use ($user): NewAccessToken {
+            if ($this->option('unique')) {
+                $this->purgeTokens(user: $user);
+            }
 
-        $this->createToken(user: $user);
+            return $this->createToken(user: $user);
+        });
+
+        $this->info('Access token ['.$token->plainTextToken.'] created successfully.');
 
         return Command::SUCCESS;
     }
@@ -94,16 +102,10 @@ class GenerateToken extends Command
      */
     protected function createToken(User $user): NewAccessToken
     {
-        $token = app(CreateTokenAction::class)->execute(
+        return app(CreateTokenAction::class)->execute(
             user: $user,
             name: $this->argument('name'),
             days: $this->option('days'),
         );
-
-        $this->components->info(
-            'Access token ['.$token->plainTextToken.'] created successfully.'
-        );
-
-        return $token;
     }
 }

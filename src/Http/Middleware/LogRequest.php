@@ -3,6 +3,8 @@
 namespace KFoobar\Restful\Http\Middleware;
 
 use Closure;
+use Illuminate\Database\QueryException;
+use RuntimeException;
 use Illuminate\Contracts\Foundation\Application;
 use KFoobar\Restful\Facades\Restful;
 use Symfony\Component\HttpFoundation\Request;
@@ -10,6 +12,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class LogRequest
 {
+    public Application $app;
+
     /**
      * The URIs that should be excluded from logging.
      *
@@ -59,7 +63,11 @@ class LogRequest
             return;
         }
 
-        Restful::stopRequestLogging($request, $response);
+        try {
+            Restful::stopRequestLogging($request, $response);
+        } catch (QueryException $exception) {
+            report(new RuntimeException('Unable to store the RESTful request log.'));
+        }
     }
 
     /**

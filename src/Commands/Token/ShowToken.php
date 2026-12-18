@@ -67,7 +67,7 @@ class ShowToken extends Command
      */
     protected function showTokenDetails(PersonalAccessToken $token): void
     {
-        $this->components->info(
+        $this->info(
             'Details for [ID: '.$token->id.']:'
         );
 
@@ -75,7 +75,7 @@ class ShowToken extends Command
         $this->info('  • Created: '.$token->created_at->toDateString());
 
         if ($token->isExpired()) {
-            $this->error('  • Expires: Expired at '.$token->created_at->toDateString());
+            $this->error('  • Expires: Expired at '.$token->getExpirationDate());
         } elseif (!$token->hasExpirationDate()) {
             $this->warn('  • Expires: Has no expiration date');
         } else {

@@ -6,10 +6,13 @@ use App\Models\User;
 use Illuminate\Console\Command;
 use KFoobar\Restful\Actions\Token\CreateTokenAction;
 use KFoobar\Restful\Actions\User\CreateUserAction;
+use KFoobar\Restful\Commands\WarnsAboutTokenExpiration;
 use Laravel\Sanctum\NewAccessToken;
 
 class CreateUser extends Command
 {
+    use WarnsAboutTokenExpiration;
+
     /**
      * The name and signature of the console command.
      *
@@ -52,7 +55,7 @@ class CreateUser extends Command
             name: $this->argument('name')
         );
 
-        $this->components->info(
+        ($this->components ?? $this)->info(
             'User ['.$user->email.'] created successfully.'
         );
 
@@ -68,13 +71,14 @@ class CreateUser extends Command
      */
     protected function createToken(User $user): NewAccessToken
     {
+        $this->warnAboutTokenExpiration($user, $this->option('days'));
         $token = app(CreateTokenAction::class)->execute(
             user: $user,
             name: 'Webservice Access Token',
             days: $this->option('days'),
         );
 
-        $this->components->info(
+        ($this->components ?? $this)->info(
             'Access token ['.$token->plainTextToken.'] created successfully.'
         );
 
